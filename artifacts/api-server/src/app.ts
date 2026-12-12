@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import pinoHttp from "pino-http";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import router from "./routes/index.js";
@@ -12,6 +13,9 @@ import { logger } from "./lib/logger.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app: Express = express();
+
+// Necessário atrás de reverse proxy (Spaceship LiteSpeed/Passenger, Cloudflare, Railway)
+app.set("trust proxy", 1);
 
 app.use(
   pinoHttp({
@@ -77,13 +81,26 @@ app.use("/api", trackSiteAccess);
 app.use("/api", router);
 
 if (process.env.NODE_ENV === "production") {
-  const publicDir = path.resolve(__dirname, "../../kwanzavisa/dist/public");
+  const candidatePublicDirs = [
+    process.env.PUBLIC_DIR ? path.resolve(process.env.PUBLIC_DIR) : null,
+    path.resolve(__dirname, "../public"),
+    path.resolve(__dirname, "./public"),
+    path.resolve(__dirname, "../../kwanzavisa/dist/public"),
+  ].filter((dir): dir is string => Boolean(dir));
 
-  app.use(express.static(publicDir));
+  const publicDir = candidatePublicDirs.find((dir) =>
+    fs.existsSync(path.join(dir, "index.html")),
+  );
 
-  app.get(/^(?!\/api).*/, (_req, res) => {
-    res.sendFile(path.join(publicDir, "index.html"));
-  });
+  if (publicDir) {
+    app.use(express.static(publicDir));
+
+    app.get(/^(?!\/api).*/, (_req, res) => {
+      res.sendFile(path.join(publicDir, "index.html"));
+    });
+  } else {
+    logger.warn({ candidatePublicDirs }, "Frontend build directory not found; serving API only");
+  }
 }
 
 export default app;

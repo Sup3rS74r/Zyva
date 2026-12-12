@@ -47,3 +47,10 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Spaceship deploy & backups
+deploy-spaceship/
+kwanzavisa-spaceship.zip
+db-backups/
+.env
+.env.local
