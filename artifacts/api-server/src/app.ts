@@ -80,7 +80,7 @@ app.use("/api", apiLimiter);
 app.use("/api", trackSiteAccess);
 app.use("/api", router);
 
-if (process.env.NODE_ENV === "production") {
+if (process.env.NODE_ENV === "production" && !process.env.VERCEL) {
   const candidatePublicDirs = [
     process.env.PUBLIC_DIR ? path.resolve(process.env.PUBLIC_DIR) : null,
     path.resolve(__dirname, "../public"),
