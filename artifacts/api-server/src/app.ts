@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import router from "./routes/index.js";
 import { trackSiteAccess } from "./routes/admin_analytics.js";
 import { logger } from "./lib/logger.js";
+import { ensureDatabaseSchema } from "@workspace/db";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -77,6 +78,16 @@ const apiLimiter = rateLimit({
 });
 
 app.use("/api", apiLimiter);
+app.use("/api", async (req, _res, next) => {
+  if (req.path === "/healthz") return next();
+  try {
+    await ensureDatabaseSchema();
+    next();
+  } catch (err) {
+    logger.error({ err }, "Failed to ensure database schema");
+    next(err);
+  }
+});
 app.use("/api", trackSiteAccess);
 app.use("/api", router);
 

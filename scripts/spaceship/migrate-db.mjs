@@ -7,9 +7,26 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 const backupsDir = path.join(repoRoot, "db-backups");
 
-// Usa o pacote `pg` já instalado em lib/db sem precisar instalar dependências extras
-const dbRequire = createRequire(path.join(repoRoot, "lib", "db", "package.json"));
-const { Client } = dbRequire("pg");
+// Usa o pacote `pg` já instalado em lib/db (ou diretamente em node_modules/.pnpm)
+function loadPg() {
+  try {
+    const dbRequire = createRequire(path.join(repoRoot, "lib", "db", "package.json"));
+    return dbRequire("pg");
+  } catch {
+    const pnpmDir = path.join(repoRoot, "node_modules", ".pnpm");
+    if (fs.existsSync(pnpmDir)) {
+      const pgEntry = fs.readdirSync(pnpmDir).find((name) => name.startsWith("pg@"));
+      if (pgEntry) {
+        const pgPkg = path.join(pnpmDir, pgEntry, "node_modules", "pg", "package.json");
+        const directRequire = createRequire(pgPkg);
+        return directRequire("./lib/index.js");
+      }
+    }
+    throw new Error("Pacote 'pg' não encontrado. Execute 'pnpm install' na raiz do projeto.");
+  }
+}
+
+const { Client } = loadPg();
 
 // Schema completo equivalente a lib/db/src/schema/*
 const SCHEMA_DDL = `
@@ -114,6 +131,7 @@ const TABLES = [
 function parseArgs(argv) {
   const args = {
     exportOnly: argv.includes("--export-only"),
+    initOnly: argv.includes("--init-only"),
     fromBackup: null,
     help: argv.includes("--help") || argv.includes("-h"),
   };
@@ -133,15 +151,19 @@ Modos de uso (PowerShell):
   1) Backup + Migração direta (Railway -> Neon / Supabase / PostgreSQL remoto):
      $env:SOURCE_DATABASE_URL="postgresql://...railway..."
      $env:TARGET_DATABASE_URL="postgresql://...neon-ou-supabase..."
-     pnpm run migrate:db
+     node ./scripts/spaceship/migrate-db.mjs
 
   2) Apenas fazer backup do Railway (gera .json e .sql em db-backups/):
      $env:SOURCE_DATABASE_URL="postgresql://...railway..."
-     pnpm run migrate:db -- --export-only
+     node ./scripts/spaceship/migrate-db.mjs --export-only
 
   3) Restaurar a partir de um backup .json já salvo:
      $env:TARGET_DATABASE_URL="postgresql://...novo-banco..."
-     pnpm run migrate:db -- --from-backup db-backups/railway-backup-XXXX.json
+     node ./scripts/spaceship/migrate-db.mjs --from-backup db-backups/railway-backup-XXXX.json
+
+  4) Apenas criar todas as tabelas em um banco PostgreSQL novo/vazio:
+     $env:TARGET_DATABASE_URL="postgresql://...novo-banco..."
+     node ./scripts/spaceship/migrate-db.mjs --init-only
 `);
 }
 
@@ -322,6 +344,17 @@ async function main() {
 
   const sourceUrl = process.env.SOURCE_DATABASE_URL?.trim();
   const targetUrl = process.env.TARGET_DATABASE_URL?.trim();
+
+  if (args.initOnly) {
+    if (!targetUrl) {
+      console.error("Erro: defina TARGET_DATABASE_URL para inicializar o banco.");
+      printUsage();
+      process.exit(1);
+    }
+    const emptyData = Object.fromEntries(TABLES.map((t) => [t.name, []]));
+    await importIntoTarget(targetUrl, emptyData);
+    return;
+  }
 
   let data;
 

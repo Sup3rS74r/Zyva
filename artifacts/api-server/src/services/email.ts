@@ -16,7 +16,8 @@ function getFromAddress(): string {
 }
 // FROM is computed lazily inside sendEmail() to ensure env vars are loaded
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "zyva.ao@gmail.com";
-const DASHBOARD_URL = process.env.DASHBOARD_URL ?? "https://zyva.base44.app/admin/dashboard";
+const SITE_URL = (process.env.SITE_URL ?? "https://www.zyva.ink").replace(/\/+$/, "");
+const DASHBOARD_URL = process.env.DASHBOARD_URL ?? `${SITE_URL}/admin/dashboard`;
 const FALLBACK_USD_RATE = 952;
 
 async function getUsdRate(): Promise<number> {
@@ -117,7 +118,7 @@ export async function emailOrderCreatedCliente(opts: {
     ${valorHtml}
     <h3 style="font-size:16px;font-weight:700;color:#1D1D1F;margin:24px 0 8px;">Dados de Pagamento</h3>
     ${PAYMENT_DETAILS_HTML}
-    <p style="color:#6E6E73;font-size:14px;margin:20px 0 0;">Após efectuar o pagamento, envia o comprovativo em <a href="https://zyva.base44.app/#rastrear" style="color:#7C3AED;font-weight:600;">Rastrear Pedido</a> na plataforma.</p>
+    <p style="color:#6E6E73;font-size:14px;margin:20px 0 0;">Após efectuar o pagamento, envia o comprovativo em <a href="${SITE_URL}/#rastrear" style="color:#7C3AED;font-weight:600;">Rastrear Pedido</a> na plataforma.</p>
   `);
   await sendEmail(opts.to, `Pedido recebido · ${opts.id}`, html);
 }
@@ -175,7 +176,7 @@ export async function emailStatusAguardaPagamentoCliente(opts: { to: string; id:
     ${valorHtml}
     <h3 style="font-size:16px;font-weight:700;color:#1D1D1F;margin:24px 0 8px;">Dados de Pagamento</h3>
     ${PAYMENT_DETAILS_HTML}
-    <p style="color:#6E6E73;font-size:14px;margin:20px 0 0;">Após efectuar o pagamento, envia o comprovativo em <a href="https://zyva.base44.app/#rastrear" style="color:#7C3AED;font-weight:600;">Rastrear Pedido</a> na plataforma.</p>
+    <p style="color:#6E6E73;font-size:14px;margin:20px 0 0;">Após efectuar o pagamento, envia o comprovativo em <a href="${SITE_URL}/#rastrear" style="color:#7C3AED;font-weight:600;">Rastrear Pedido</a> na plataforma.</p>
   `);
   await sendEmail(opts.to, `Aguardando pagamento · ${opts.id}`, html);
 }
