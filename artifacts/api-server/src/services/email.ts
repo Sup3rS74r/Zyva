@@ -10,12 +10,17 @@ function getResend(): Resend | null {
 }
 function getFromAddress(): string {
   const envFrom = process.env.RESEND_FROM_EMAIL?.trim();
-  if (!envFrom) return "ZYVA <Suporte@kwanzavisa.com>";
+  if (!envFrom) return "ZYVA <noreply@zyva.ink>";
   if (envFrom.includes("<") && envFrom.includes(">")) return envFrom;
   return `ZYVA <${envFrom}>`;
 }
-// FROM is computed lazily inside sendEmail() to ensure env vars are loaded
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "zyva.ao@gmail.com";
+function getAdminRecipients(): string[] {
+  const raw = process.env.ADMIN_EMAIL?.trim() || "zyva.ao@gmail.com";
+  return raw
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+}
 const SITE_URL = (process.env.SITE_URL ?? "https://www.zyva.ink").replace(/\/+$/, "");
 const DASHBOARD_URL = process.env.DASHBOARD_URL ?? `${SITE_URL}/admin/dashboard`;
 const FALLBACK_USD_RATE = 952;
@@ -66,22 +71,24 @@ function layout(content: string) {
   </body></html>`;
 }
 
-export async function sendEmail(to: string, subject: string, html: string) {
+export async function sendEmail(to: string | string[], subject: string, html: string) {
   const resend = getResend();
+  const recipients = Array.isArray(to) ? to : [to];
+  const label = recipients.join(", ");
   if (!resend) {
-    console.warn(`[Email Warning] E-mail para "${to}" ("${subject}") NÃO enviado: RESEND_API_KEY não está definida no ambiente.`);
+    console.warn(`[Email Warning] E-mail para "${label}" ("${subject}") NÃO enviado: RESEND_API_KEY não está definida no ambiente.`);
     return;
   }
   const from = getFromAddress();
   try {
-    const { data, error } = await resend.emails.send({ from, to, subject, html });
+    const { data, error } = await resend.emails.send({ from, to: recipients, subject, html });
     if (error) {
-      console.error(`[Email Error] Erro ao enviar e-mail para "${to}" via Resend:`, JSON.stringify(error));
+      console.error(`[Email Error] Erro ao enviar e-mail para "${label}" via Resend:`, JSON.stringify(error));
     } else {
-      console.log(`[Email OK] E-mail enviado com sucesso para "${to}" (${subject}) [ID: ${data?.id}]`);
+      console.log(`[Email OK] E-mail enviado com sucesso para "${label}" (${subject}) [ID: ${data?.id}]`);
     }
   } catch (err) {
-    console.error(`[Email Exception] Exceção ao enviar e-mail para "${to}":`, err);
+    console.error(`[Email Exception] Exceção ao enviar e-mail para "${label}":`, err);
   }
 }
 
@@ -148,7 +155,7 @@ export async function emailOrderCreatedAdmin(opts: {
     </table>
     <a href="${DASHBOARD_URL}" style="display:inline-block;margin-top:24px;background:#000;color:#fff;padding:12px 24px;border-radius:10px;font-weight:600;font-size:14px;text-decoration:none;">Ver no Dashboard</a>
   `);
-  await sendEmail(ADMIN_EMAIL, `Novo pedido · ${opts.id}`, html);
+  await sendEmail(getAdminRecipients(), `Novo pedido · ${opts.id}`, html);
 }
 
 export async function emailStatusAguardaPagamentoCliente(opts: { to: string; id: string; name: string; service: string; amountUsd?: number | null }) {
@@ -275,7 +282,7 @@ export async function emailStatusPagoAdmin(opts: { id: string; service: string; 
     <p style="color:#1D1D1F;font-size:14px;margin:20px 0 0;font-weight:600;">Pagamento confirmado. Pedido pronto para execução.</p>
     <a href="${DASHBOARD_URL}" style="display:inline-block;margin-top:16px;background:#000;color:#fff;padding:12px 24px;border-radius:10px;font-weight:600;font-size:14px;text-decoration:none;">Ver no Dashboard</a>
   `);
-  await sendEmail(ADMIN_EMAIL, `Pagamento efectuado · ${opts.id}`, html);
+  await sendEmail(getAdminRecipients(), `Pagamento efectuado · ${opts.id}`, html);
 }
 
 export async function emailComprovativoAdmin(opts: { id: string; name: string; email: string; service: string }) {
@@ -290,7 +297,7 @@ export async function emailComprovativoAdmin(opts: { id: string; name: string; e
     </table>
     <a href="${DASHBOARD_URL}" style="display:inline-block;margin-top:24px;background:#000;color:#fff;padding:12px 24px;border-radius:10px;font-weight:600;font-size:14px;text-decoration:none;">Ver no Dashboard</a>
   `);
-  await sendEmail(ADMIN_EMAIL, `Comprovativo enviado · ${opts.id}`, html);
+  await sendEmail(getAdminRecipients(), `Comprovativo enviado · ${opts.id}`, html);
 }
 
 export async function emailComprovativoCliente(opts: { to: string; id: string; name: string; service: string }) {
@@ -309,7 +316,7 @@ export async function emailComprovativoCliente(opts: { to: string; id: string; n
 }
 
 export async function sendAdminOtpEmail(code: string): Promise<void> {
-  const adminEmail = process.env.ADMIN_EMAIL || "mvrsilgiovani@gmail.com";
+  const adminRecipients = getAdminRecipients();
   const html = layout(`
     <p style="color:#1D1D1F;font-size:22px;font-weight:800;margin:0 0 8px;">Código de Acesso</p>
     <p style="color:#6E6E73;font-size:15px;margin:0 0 24px;">
@@ -327,5 +334,5 @@ export async function sendAdminOtpEmail(code: string): Promise<void> {
     </div>
     <p style="color:#6E6E73;font-size:13px;margin:0;">Este código expira automaticamente após 10 minutos e só pode ser usado uma vez.</p>
   `);
-  await sendEmail(adminEmail, "🔐 Código de verificação — ZYVA Admin", html);
+  await sendEmail(adminRecipients, "🔐 Código de verificação — ZYVA Admin", html);
 }

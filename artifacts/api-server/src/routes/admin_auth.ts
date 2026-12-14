@@ -1,12 +1,10 @@
 import { Router, type IRouter } from "express";
+import { pool } from "@workspace/db";
 import { sendAdminOtpEmail } from "../services/email";
 
 const router: IRouter = Router();
 
-// Armazena códigos OTP em memória: { code, expiresAt }
-const otpStore = new Map<string, { code: string; expiresAt: number }>();
-
-// Único "slot" de OTP para o admin — chave fixa
+// Único "slot" de OTP para o admin — chave fixa persistida no PostgreSQL (compatível com Serverless)
 const ADMIN_OTP_KEY = "admin";
 
 function generateOtp(): string {
@@ -23,25 +21,29 @@ router.post("/admin/login", async (req, res): Promise<void> => {
     return;
   }
 
-  // Gerar e armazenar OTP
+  // Gerar e persistir OTP no banco de dados (10 minutos)
   const code = generateOtp();
-  const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutos
-  otpStore.set(ADMIN_OTP_KEY, { code, expiresAt });
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-  // Enviar por email (não bloquear se falhar — log apenas)
+  await pool.query(
+    `INSERT INTO "admin_otps" ("key", "code", "expires_at")
+     VALUES ($1, $2, $3)
+     ON CONFLICT ("key") DO UPDATE SET "code" = EXCLUDED."code", "expires_at" = EXCLUDED."expires_at"`,
+    [ADMIN_OTP_KEY, code, expiresAt],
+  );
+
+  // Enviar por email (aguarda antes de responder para funcionar em Serverless)
   try {
     await sendAdminOtpEmail(code);
   } catch (err) {
     console.error("[2FA] Falha ao enviar email OTP:", err);
-    // Continuar mesmo sem email — o código fica em log para debug
-    console.log(`[2FA] Código OTP gerado: ${code}`);
   }
 
   res.json({ ok: true, step: "2fa_required", message: "Código enviado para o email do administrador." });
 });
 
 // POST /api/admin/login/verify — Step 2: verificar código OTP
-router.post("/admin/login/verify", (req, res): void => {
+router.post("/admin/login/verify", async (req, res): Promise<void> => {
   const { code } = req.body as { code?: string };
 
   if (!code) {
@@ -49,15 +51,19 @@ router.post("/admin/login/verify", (req, res): void => {
     return;
   }
 
-  const stored = otpStore.get(ADMIN_OTP_KEY);
+  const result = await pool.query<{ code: string; expires_at: Date }>(
+    `SELECT "code", "expires_at" FROM "admin_otps" WHERE "key" = $1 LIMIT 1`,
+    [ADMIN_OTP_KEY],
+  );
+  const stored = result.rows[0];
 
   if (!stored) {
     res.status(401).json({ error: "Sessão expirada", message: "Solicite um novo código de acesso." });
     return;
   }
 
-  if (Date.now() > stored.expiresAt) {
-    otpStore.delete(ADMIN_OTP_KEY);
+  if (Date.now() > new Date(stored.expires_at).getTime()) {
+    await pool.query(`DELETE FROM "admin_otps" WHERE "key" = $1`, [ADMIN_OTP_KEY]);
     res.status(401).json({ error: "Código expirado", message: "O código expirou. Por favor, faça login novamente." });
     return;
   }
@@ -68,7 +74,7 @@ router.post("/admin/login/verify", (req, res): void => {
   }
 
   // OTP correcto — limpar e retornar token
-  otpStore.delete(ADMIN_OTP_KEY);
+  await pool.query(`DELETE FROM "admin_otps" WHERE "key" = $1`, [ADMIN_OTP_KEY]);
   const token = process.env.ADMIN_PASSWORD || "kwanza2025admin";
 
   res.json({ ok: true, token, message: "Autenticação concluída com sucesso." });

@@ -134,8 +134,8 @@ router.post("/orders", async (req, res): Promise<void> => {
 
   const mapped = mapOrder(order);
 
-  // Emails — fire & forget, never block response
-  Promise.allSettled([
+  // Aguarda envio de emails antes de responder (obrigatório em Vercel Serverless)
+  const createEmailResults = await Promise.allSettled([
     emailOrderCreatedCliente({
       to: order.email,
       id,
@@ -151,10 +151,9 @@ router.post("/orders", async (req, res): Promise<void> => {
       email: order.email,
       formattedDate: mapped.formattedDate,
     }),
-  ]).then((results) => {
-    results.forEach((r) => {
-      if (r.status === "rejected") console.error("[Email] email send failed on order create", r.reason);
-    });
+  ]);
+  createEmailResults.forEach((r) => {
+    if (r.status === "rejected") console.error("[Email] email send failed on order create", r.reason);
   });
 
   res.status(201).json(mapped);
@@ -199,8 +198,8 @@ router.post("/orders/:id/comprovativo", async (req, res): Promise<void> => {
     changedBy: "cliente",
   });
 
-  // Emails — fire & forget
-  Promise.allSettled([
+  // Aguarda envio de emails antes de responder (obrigatório em Vercel Serverless)
+  const comprovativoEmailResults = await Promise.allSettled([
     emailComprovativoAdmin({
       id: rawId,
       name: order.name,
@@ -213,10 +212,9 @@ router.post("/orders/:id/comprovativo", async (req, res): Promise<void> => {
       name: order.name,
       service: order.service,
     }),
-  ]).then((results) => {
-    results.forEach((r) => {
-      if (r.status === "rejected") console.error("[Email] email send failed on comprovativo upload", r.reason);
-    });
+  ]);
+  comprovativoEmailResults.forEach((r) => {
+    if (r.status === "rejected") console.error("[Email] email send failed on comprovativo upload", r.reason);
   });
 
   res.json({ ok: true, status: "comprovativo_enviado" });
@@ -364,34 +362,25 @@ router.patch("/admin/orders/:id/status", async (req, res): Promise<void> => {
 
   const mapped = mapOrder(order);
 
-  // Trigger emails on status change — fire & forget
+  // Dispara e aguarda emails na mudança de estado (obrigatório em Vercel Serverless)
   try {
     const newStatus = bodyResult.data.status;
     if (newStatus === "aguarda_pagamento") {
-      emailStatusAguardaPagamentoCliente({ to: order.email, id: order.id, name: order.name, service: order.service, amountUsd: mapped.amountUsd }).catch((err) => {
-        console.error("[Email] email send failed on status update aguarda_pagamento", err);
-      });
+      await emailStatusAguardaPagamentoCliente({ to: order.email, id: order.id, name: order.name, service: order.service, amountUsd: mapped.amountUsd });
     } else if (newStatus === "pago") {
-      Promise.allSettled([
+      const pagoResults = await Promise.allSettled([
         emailStatusPagoCliente({ to: order.email, id: order.id, name: order.name, service: order.service, amountUsd: mapped.amountUsd }),
         emailStatusPagoAdmin({ id: order.id, service: order.service, amountUsd: mapped.amountUsd }),
-      ]).then((results) => {
-        results.forEach((r) => {
-          if (r.status === "rejected") console.error("[Email] email send failed on status update pago", r.reason);
-        });
+      ]);
+      pagoResults.forEach((r) => {
+        if (r.status === "rejected") console.error("[Email] email send failed on status update pago", r.reason);
       });
     } else if (newStatus === "em_processamento") {
-      emailStatusEmExecucaoCliente({ to: order.email, id: order.id, name: order.name, service: order.service }).catch((err) => {
-        console.error("[Email] email send failed on status update em_processamento", err);
-      });
+      await emailStatusEmExecucaoCliente({ to: order.email, id: order.id, name: order.name, service: order.service });
     } else if (newStatus === "concluido") {
-      emailStatusConcluidoCliente({ to: order.email, id: order.id, name: order.name, service: order.service }).catch((err) => {
-        console.error("[Email] email send failed on status update concluido", err);
-      });
+      await emailStatusConcluidoCliente({ to: order.email, id: order.id, name: order.name, service: order.service });
     } else if (newStatus === "cancelado") {
-      emailStatusCanceladoCliente({ to: order.email, id: order.id, name: order.name, service: order.service }).catch((err) => {
-        console.error("[Email] email send failed on status update cancelado", err);
-      });
+      await emailStatusCanceladoCliente({ to: order.email, id: order.id, name: order.name, service: order.service });
     }
   } catch (err) {
     console.error("[Email] email send failed on status update", err);

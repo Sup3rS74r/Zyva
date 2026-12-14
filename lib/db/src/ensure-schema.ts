@@ -85,6 +85,12 @@ CREATE TABLE IF NOT EXISTS "balance_history" (
   "updated_by" text DEFAULT 'admin' NOT NULL,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS "admin_otps" (
+  "key" text PRIMARY KEY NOT NULL,
+  "code" text NOT NULL,
+  "expires_at" timestamp with time zone NOT NULL
+);
 `;
 
 let schemaReadyPromise: Promise<void> | null = null;
