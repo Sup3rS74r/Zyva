@@ -91,6 +91,16 @@ CREATE TABLE IF NOT EXISTS "admin_otps" (
   "code" text NOT NULL,
   "expires_at" timestamp with time zone NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS "site_visits" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "session_id" text NOT NULL,
+  "path" text DEFAULT '/' NOT NULL,
+  "visited_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS "site_visits_visited_at_idx" ON "site_visits" ("visited_at");
+CREATE INDEX IF NOT EXISTS "site_visits_session_id_idx" ON "site_visits" ("session_id");
 `;
 
 let schemaReadyPromise: Promise<void> | null = null;

@@ -1,50 +1,93 @@
-import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
+import { Router, type IRouter } from "express";
+import { pool } from "@workspace/db";
 
-const router: IRouter = Router();
+const BOT_UA_REGEX = /bot|crawler|spider|slurp|headless|lighthouse|pingdom|uptime|curl|wget|python-requests|vercel/i;
+const SESSION_DEDUPE_MS = 30 * 60 * 1000; // 1 visita contada por sessão a cada 30 min
 
-// Armazena timestamps de acessos em memória (limpeza automática de entradas > 30 dias)
-const accessLog: number[] = [];
+export const publicAnalyticsRouter: IRouter = Router();
 
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+// POST /api/analytics/visit — regista visita real de páginas públicas no PostgreSQL
+publicAnalyticsRouter.post("/analytics/visit", async (req, res): Promise<void> => {
+  try {
+    const userAgent = String(req.headers["user-agent"] ?? "");
+    if (BOT_UA_REGEX.test(userAgent)) {
+      res.json({ ok: true, counted: false });
+      return;
+    }
 
-// Limpar entradas mais antigas que 30 dias (executado periodicamente)
-function pruneOldEntries() {
-  const cutoff = Date.now() - THIRTY_DAYS_MS;
-  let i = 0;
-  while (i < accessLog.length && accessLog[i] < cutoff) i++;
-  if (i > 0) accessLog.splice(0, i);
-}
+    const body = (req.body ?? {}) as { sessionId?: unknown; path?: unknown };
+    const rawSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    const rawPath = typeof body.path === "string" ? body.path.trim() : "/";
 
-// Middleware exportado para registar acessos ao site (todas as rotas públicas)
-export function trackSiteAccess(req: Request, _res: Response, next: NextFunction): void {
-  // Ignorar rotas admin e health
-  if (!req.path.startsWith("/api/admin") && !req.path.startsWith("/api/health")) {
-    const now = Date.now();
-    accessLog.push(now);
-    // Limpar entradas antigas de tempos em tempos
-    if (accessLog.length % 500 === 0) pruneOldEntries();
+    // Nunca contar rotas do painel admin ou sessões inválidas
+    if (!rawSessionId || rawSessionId.length > 128 || rawPath.startsWith("/admin")) {
+      res.json({ ok: true, counted: false });
+      return;
+    }
+
+    const cleanPath = rawPath.slice(0, 200) || "/";
+    const dedupeCutoff = new Date(Date.now() - SESSION_DEDUPE_MS);
+
+    const existing = await pool.query<{ id: number }>(
+      `SELECT "id" FROM "site_visits" WHERE "session_id" = $1 AND "visited_at" >= $2 LIMIT 1`,
+      [rawSessionId, dedupeCutoff],
+    );
+
+    if (existing.rows.length > 0) {
+      res.json({ ok: true, counted: false });
+      return;
+    }
+
+    await pool.query(
+      `INSERT INTO "site_visits" ("session_id", "path") VALUES ($1, $2)`,
+      [rawSessionId, cleanPath],
+    );
+
+    res.json({ ok: true, counted: true });
+  } catch (err) {
+    console.error("[Analytics] Erro ao registar visita:", err);
+    res.json({ ok: false, counted: false });
   }
-  next();
-}
+});
 
-// GET /api/admin/site-visits?period=6h|1d|7d|30d
-router.get("/admin/site-visits", (req, res): void => {
+const adminAnalyticsRouter: IRouter = Router();
+
+// GET /api/admin/site-visits?period=6h|1d|7d|30d — consulta real no PostgreSQL
+adminAnalyticsRouter.get("/admin/site-visits", async (req, res): Promise<void> => {
   const period = (req.query.period as string) ?? "1d";
 
   const periodMap: Record<string, number> = {
-    "6h":  6 * 60 * 60 * 1000,
-    "1d":  24 * 60 * 60 * 1000,
-    "7d":  7 * 24 * 60 * 60 * 1000,
+    "6h": 6 * 60 * 60 * 1000,
+    "1d": 24 * 60 * 60 * 1000,
+    "7d": 7 * 24 * 60 * 60 * 1000,
     "30d": 30 * 24 * 60 * 60 * 1000,
   };
 
   const durationMs = periodMap[period] ?? periodMap["1d"];
-  const cutoff = Date.now() - durationMs;
+  const cutoff = new Date(Date.now() - durationMs);
+  const thirtyDaysAgo = new Date(Date.now() - periodMap["30d"]);
 
-  pruneOldEntries();
-  const count = accessLog.filter(ts => ts >= cutoff).length;
+  try {
+    const [periodResult, totalResult] = await Promise.all([
+      pool.query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM "site_visits" WHERE "visited_at" >= $1`,
+        [cutoff],
+      ),
+      pool.query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM "site_visits" WHERE "visited_at" >= $1`,
+        [thirtyDaysAgo],
+      ),
+    ]);
 
-  res.json({ count, period, total: accessLog.length });
+    res.json({
+      count: periodResult.rows[0]?.count ?? 0,
+      period,
+      total: totalResult.rows[0]?.count ?? 0,
+    });
+  } catch (err) {
+    console.error("[Analytics] Erro ao consultar visitas:", err);
+    res.status(500).json({ count: 0, period, total: 0 });
+  }
 });
 
-export default router;
+export default adminAnalyticsRouter;

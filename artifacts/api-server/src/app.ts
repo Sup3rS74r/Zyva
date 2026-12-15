@@ -7,7 +7,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import router from "./routes/index.js";
-import { trackSiteAccess } from "./routes/admin_analytics.js";
 import { logger } from "./lib/logger.js";
 import { ensureDatabaseSchema } from "@workspace/db";
 
@@ -88,7 +87,6 @@ app.use("/api", async (req, _res, next) => {
     next(err);
   }
 });
-app.use("/api", trackSiteAccess);
 app.use("/api", router);
 
 if (process.env.NODE_ENV === "production" && !process.env.VERCEL) {
